@@ -1,0 +1,2103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDA Simulator - PCD Assignment</title>
+    
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Load libraries in correct order: Dagre first, then Cytoscape, then the extension -->
+    <script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+    <script src="https://unpkg.com/cytoscape@3.23.0/dist/cytoscape.min.js"></script>
+    <script src="https://unpkg.com/cytoscape-dagre@2.4.0/cytoscape-dagre.js"></script>
+    
+    <!-- Load PDA examples -->
+    <script src="{{ url_for('static', filename='examples.js') }}"></script>
+    
+    <style>
+        /* Cytoscape diagram container */
+        #pda-diagram {
+            width: 100%;
+            height: 500px;
+            background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+            border: 2px solid #e2e8f0;
+            border-radius: 12px;
+            position: relative;
+        }
+        
+        /* Canvas-style background pattern */
+        #pda-diagram::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-image: 
+                radial-gradient(circle at 1px 1px, rgba(0,0,0,0.05) 1px, transparent 0);
+            background-size: 20px 20px;
+            border-radius: 10px;
+            pointer-events: none;
+        }
+        
+        /* Tooltip for hover effects */
+        .cy-tooltip {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.9);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            pointer-events: none;
+            z-index: 1000;
+            max-width: 300px;
+            line-height: 1.4;
+        }
+        
+        /* Animation for state highlighting */
+        .highlight-state {
+            animation: pulse-glow 1.5s infinite;
+        }
+        
+        @keyframes pulse-glow {
+            0%, 100% { 
+                box-shadow: 0 0 10px rgba(59, 130, 246, 0.5);
+                transform: scale(1);
+            }
+            50% { 
+                box-shadow: 0 0 20px rgba(59, 130, 246, 0.8);
+                transform: scale(1.05);
+            }
+        }
+        
+        /* Enhanced dragging feedback */
+        .dragging {
+            cursor: grabbing !important;
+            opacity: 0.8;
+            border-color: #3b82f6 !important;
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.5) !important;
+        }
+        
+        /* Edge interaction feedback */
+        .edge-interactive {
+            cursor: pointer;
+        }
+        
+        .edge-interactive:hover {
+            opacity: 0.8;
+        }
+        
+        /* Simulation mode indicator */
+        .simulation-active {
+            border: 3px solid #10b981 !important;
+            background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%) !important;
+            box-shadow: 0 0 20px rgba(16, 185, 129, 0.3) !important;
+        }
+        
+        /* Transition label highlighting */
+        .active-transition-label {
+            background: #fef2f2 !important;
+            border: 2px solid #dc2626 !important;
+            font-weight: bold !important;
+            padding: 4px 8px !important;
+            border-radius: 4px !important;
+        }
+        
+        /* Custom styles for legacy elements */
+        .node {
+            cursor: pointer;
+        }
+        .node circle {
+            stroke: #333;
+            stroke-width: 2.5px;
+        }
+        .node.accept circle {
+            stroke-width: 5px;
+        }
+        .node.start circle {
+            fill: #10b981;
+        }
+        .node text {
+            font-size: 16px;
+            font-weight: bold;
+        }
+        .link {
+            fill: none;
+            stroke: #666;
+            stroke-width: 2.5px;
+            marker-end: url(#arrowhead);
+        }
+        .link-label {
+            font-size: 12px;
+            fill: #333;
+            background: white;
+            padding: 2px 4px;
+            border-radius: 3px;
+        }
+        .stack-item {
+            transition: all 0.3s ease;
+        }
+        .current-step {
+            background-color: #fef3c7 !important;
+        }
+        .highlight-state {
+            animation: pulse 1s infinite;
+        }
+        
+        /* Canvas styles */
+        .input-canvas {
+            border: 2px solid #e5e7eb;
+            border-radius: 8px;
+            background: white;
+        }
+        
+        /* Fixed text sizes to prevent overlapping */
+        .trace-text {
+            font-size: 14px;
+            line-height: 1.4;
+        }
+        
+        .trace-text-mobile {
+            font-size: 12px;
+            line-height: 1.3;
+        }
+        
+        /* Better responsive table */
+        .trace-table-wrapper {
+            max-height: 400px;
+            overflow-y: auto;
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+        }
+        
+        @media (max-width: 640px) {
+            .trace-table-wrapper {
+                max-height: 300px;
+            }
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    
+    <!-- Navigation Bar -->
+    <nav class="bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-lg sticky top-0 z-50">
+        <div class="container mx-auto px-4 sm:px-6 py-3">
+            <div class="flex items-center justify-between">
+                <!-- Logo -->
+                <a href="/" class="text-xl sm:text-2xl font-bold hover:text-blue-200 transition flex-shrink-0">
+                    PCD Assignment
+                </a>
+                
+                <!-- Desktop Navigation -->
+                <div class="hidden lg:flex items-center gap-4 xl:gap-6">
+                    <span class="text-base xl:text-lg font-semibold border-b-2 border-white px-2 py-1">PDA Simulator</span>
+                </div>
+                
+                <!-- Mobile Menu Button -->
+                <button id="mobileMenuBtn" class="lg:hidden p-2 rounded-lg hover:bg-blue-700 transition">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+                    </svg>
+                </button>
+            </div>
+            
+            <!-- Mobile Navigation Menu -->
+            <div id="mobileMenu" class="hidden lg:hidden pt-3 pb-2">
+                <div class="flex flex-col gap-1">
+                    <span class="text-base font-semibold bg-blue-700 px-4 py-3 rounded-lg">PDA Simulator</span>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <div class="container mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        
+        <!-- Page Header -->
+        <div class="mb-6 sm:mb-8">
+            <h1 class="text-3xl sm:text-4xl font-bold text-gray-800 mb-2 sm:mb-3">PDA Simulator</h1>
+            <p class="text-lg sm:text-xl text-gray-600">Configure and simulate Pushdown Automata step-by-step</p>
+        </div>
+
+        <!-- Control Panel -->
+        <div class="bg-white rounded-xl shadow-lg p-4 sm:p-6 lg:p-8 mb-6 sm:mb-8">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8">
+                
+                <!-- PDA Configuration -->
+                <div>
+                    <label class="block text-lg sm:text-xl font-semibold text-gray-700 mb-2 sm:mb-3">
+                        📝 PDA Configuration (JSON)
+                    </label>
+                    <textarea 
+                        id="pdaConfig" 
+                        class="w-full h-64 sm:h-80 p-3 sm:p-4 border-2 border-gray-300 rounded-lg font-mono text-sm sm:text-base focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                        placeholder="Enter PDA configuration in JSON format..."
+                    ></textarea>
+                    <div class="mt-3 sm:mt-4 flex flex-col sm:flex-row flex-wrap gap-2 sm:gap-3">
+                        <div class="relative">
+                            <button 
+                                id="loadExampleDropdown" 
+                                class="bg-green-500 hover:bg-green-600 text-white px-4 sm:px-6 py-2 sm:py-3 rounded-lg transition duration-200 flex items-center justify-center gap-2 text-base sm:text-lg font-semibold shadow-md"
+                            >
+                                <svg class="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                                </svg>
+                                Load Example
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                                </svg>
+                            </button>
+                            <div id="exampleDropdown" class="hidden absolute top-full left-0 mt-1 w-64 bg-white rounded-lg shadow-lg border border-gray-200 z-10">
+                                <div class="py-2">
+                                    <button class="w-full text-left px-4 py-2 hover:bg-gray-100 text-sm" onclick="loadExampleFromJS('an_bn')">
+                                        <div class="font-semibold text-gray-900">a^n b^n</div>
+                                        <div class="text-gray-600 text-xs">Equal numbers of a's and b's</div>
+                                    </button>
+                                    <button class="w-full text-left px-4 py-2 hover:bg-gray-100 text-sm" onclick="loadExampleFromJS('balanced_parens')">
+                                        <div class="font-semibold text-gray-900">Balanced Parentheses</div>
+                                        <div class="text-gray-600 text-xs">Matching ( and ) symbols</div>
+                                    </button>
+                                    <button class="w-full text-left px-4 py-2 hover:bg-gray-100 text-sm" onclick="loadExampleFromJS('palindrome')">
+                                        <div class="font-semibold text-gray-900">Even-Length Palindromes</div>
+                                        <div class="text-gray-600 text-xs">Strings that read the same forwards and backwards</div>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <button 
+                            id="validatePDA" 
+                            class="bg-gray-500 hover:bg-gray-600 text-white px-4 sm:px-6 py-2 sm:py-3 rounded-lg transition duration-200 text-base sm:text-lg font-semibold shadow-md"
+                        >
+                            ✓ Validate
+                        </button>
+                        <button 
+                            id="clearConfig" 
+                            class="bg-red-500 hover:bg-red-600 text-white px-4 sm:px-6 py-2 sm:py-3 rounded-lg transition duration-200 text-base sm:text-lg font-semibold shadow-md"
+                        >
+                            🗑️ Clear
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Input & Controls -->
+                <div>
+                    <label class="block text-lg sm:text-xl font-semibold text-gray-700 mb-2 sm:mb-3">
+                        🎯 Test Input String
+                    </label>
+                    <input 
+                        type="text" 
+                        id="inputString" 
+                        class="w-full p-3 sm:p-4 border-2 border-gray-300 rounded-lg text-lg sm:text-xl font-mono focus:ring-2 focus:ring-blue-500 focus:border-transparent mb-3 sm:mb-4"
+                        placeholder="Enter input string (e.g., aabb)"
+                    />
+                    
+                    <div class="bg-blue-50 border-2 border-blue-200 rounded-lg p-4 sm:p-5 mb-3 sm:mb-4">
+                        <h3 class="text-base sm:text-lg font-semibold text-blue-900 mb-2 sm:mb-3">⚙️ Simulation Options</h3>
+                        <div class="space-y-2 sm:space-y-3">
+                            <label class="flex items-center text-base sm:text-lg">
+                                <input type="checkbox" id="stepByStep" class="mr-2 sm:mr-3 w-4 h-4 sm:w-5 sm:h-5">
+                                <span class="text-gray-700">Step-by-step simulation</span>
+                            </label>
+                            <label class="flex items-center text-base sm:text-lg">
+                                <input type="checkbox" id="showAllPaths" class="mr-2 sm:mr-3 w-4 h-4 sm:w-5 sm:h-5" checked>
+                                <span class="text-gray-700">Show all paths (non-deterministic)</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <button 
+                        id="runSimulation" 
+                        class="w-full bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white px-6 sm:px-8 py-3 sm:py-4 rounded-lg transition duration-200 text-lg sm:text-xl font-bold shadow-lg mb-2 sm:mb-3"
+                    >
+                        ▶️ Run Simulation
+                    </button>
+
+                    <div class="flex flex-col sm:flex-row gap-2 sm:gap-3">
+                        <button 
+                            id="stepBackward" 
+                            class="flex-1 bg-purple-500 hover:bg-purple-600 text-white px-4 sm:px-6 py-2 sm:py-3 rounded-lg transition duration-200 text-base sm:text-lg font-semibold shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+                            disabled
+                        >
+                            ⏮️ Prev Step
+                        </button>
+                        <div class="flex-1 flex flex-col items-center justify-center bg-gray-100 px-4 py-2 rounded-lg">
+                            <span class="text-sm text-gray-600">Step</span>
+                            <span id="stepCounter" class="font-bold text-lg text-gray-800">0 / 0</span>
+                        </div>
+                        <button 
+                            id="stepForward" 
+                            class="flex-1 bg-indigo-500 hover:bg-indigo-600 text-white px-4 sm:px-6 py-2 sm:py-3 rounded-lg transition duration-200 text-base sm:text-lg font-semibold shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+                            disabled
+                        >
+                            ⏭️ Next Step
+                        </button>
+                        <button 
+                            id="resetSim" 
+                            class="flex-1 bg-gray-500 hover:bg-gray-600 text-white px-4 sm:px-6 py-2 sm:py-3 rounded-lg transition duration-200 text-base sm:text-lg font-semibold shadow-md"
+                        >
+                            🔄 Reset
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Results Section -->
+        <div id="resultsSection" class="hidden">
+            
+            <!-- Status Banner -->
+            <div id="statusBanner" class="bg-white rounded-xl shadow-lg p-4 sm:p-6 mb-6 sm:mb-8">
+                <div class="flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <div class="text-center sm:text-left">
+                        <h2 class="text-xl sm:text-2xl font-bold text-gray-800 mb-1 sm:mb-2">Simulation Result</h2>
+                        <p id="statusMessage" class="text-lg sm:text-xl"></p>
+                    </div>
+                    <div id="statusIcon" class="text-5xl sm:text-6xl"></div>
+                </div>
+            </div>
+
+            <!-- Visualization Grid -->
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 sm:gap-8 mb-6 sm:mb-8">
+                
+                <!-- State Diagram -->
+                <div class="bg-white rounded-xl shadow-lg p-4 sm:p-6">
+                    <h3 class="text-xl sm:text-2xl font-bold text-gray-800 mb-3 sm:mb-4">🔄 Interactive State Diagram</h3>
+                    <div class="relative">
+                        <div id="pda-diagram"></div>
+                        <div id="stateDiagramError" class="hidden absolute inset-0 flex items-center justify-center bg-white bg-opacity-90 rounded-lg">
+                            <div class="text-center">
+                                <p class="text-gray-500 mb-2">No PDA configuration loaded</p>
+                                <p class="text-sm text-gray-400">Load an example or enter a custom PDA to see the diagram</p>
+                            </div>
+                        </div>
+                        <div class="absolute top-2 right-2 flex gap-2 z-10">
+                            <button id="zoomIn" class="bg-blue-500 hover:bg-blue-600 text-white p-2 rounded-lg text-sm shadow-md">🔍+</button>
+                            <button id="zoomOut" class="bg-blue-500 hover:bg-blue-600 text-white p-2 rounded-lg text-sm shadow-md">🔍-</button>
+                            <button id="resetZoom" class="bg-gray-500 hover:bg-gray-600 text-white p-2 rounded-lg text-sm shadow-md">⌂</button>
+                            <button id="fitDiagram" class="bg-green-500 hover:bg-green-600 text-white p-2 rounded-lg text-sm shadow-md">📐</button>
+                        </div>
+                        <div id="diagramTooltip" class="cy-tooltip hidden"></div>
+                        <div class="absolute bottom-2 left-2 text-xs text-gray-600 bg-white bg-opacity-90 px-2 py-1 rounded shadow-sm">
+                            Hover for details • Drag nodes to move • Right-click edges to adjust curves • Arrow keys for steps
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Stack Visualization -->
+                <div class="bg-white rounded-xl shadow-lg p-4 sm:p-6">
+                    <h3 class="text-xl sm:text-2xl font-bold text-gray-800 mb-3 sm:mb-4">📚 Stack Contents</h3>
+                    <div class="text-center mb-3 sm:mb-4">
+                        <span class="text-base sm:text-lg text-gray-600">Top of Stack</span>
+                    </div>
+                    <div id="stackViz" class="space-y-2 min-h-64 max-h-64 sm:min-h-80 sm:max-h-80 lg:min-h-96 lg:max-h-96 overflow-y-auto"></div>
+                    <div class="text-center mt-3 sm:mt-4">
+                        <span class="text-base sm:text-lg text-gray-600">Bottom of Stack</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Input String Visualization -->
+            <div class="bg-white rounded-xl shadow-lg p-4 sm:p-6 mb-6 sm:mb-8">
+                <h3 class="text-xl sm:text-2xl font-bold text-gray-800 mb-3 sm:mb-4">🎯 Input String Progress</h3>
+                <div class="mb-4">
+                    <canvas id="inputCanvas" class="input-canvas w-full" height="80"></canvas>
+                </div>
+                <div class="flex flex-col sm:flex-row items-center justify-between text-sm text-gray-600">
+                    <span id="inputInfo">Input: <span class="font-mono font-bold"></span></span>
+                    <span id="positionInfo">Position: <span class="font-bold"></span></span>
+                </div>
+            </div>
+
+            <!-- Execution Trace -->
+            <div class="bg-white rounded-xl shadow-lg p-4 sm:p-6">
+                <h3 class="text-xl sm:text-2xl font-bold text-gray-800 mb-3 sm:mb-4">📊 Execution Trace</h3>
+                <div class="trace-table-wrapper">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="sticky top-0 bg-gray-100">
+                            <tr class="border-b-2 border-gray-300">
+                                <th class="p-3 trace-text font-semibold text-gray-700">Step</th>
+                                <th class="p-3 trace-text font-semibold text-gray-700">State</th>
+                                <th class="p-3 trace-text font-semibold text-gray-700">Input</th>
+                                <th class="p-3 trace-text font-semibold text-gray-700">Stack</th>
+                                <th class="p-3 trace-text font-semibold text-gray-700">Transition</th>
+                            </tr>
+                        </thead>
+                        <tbody id="traceTable">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Footer -->
+    <footer class="bg-gray-800 text-white mt-12 sm:mt-16">
+        <div class="container mx-auto px-4 sm:px-6 py-6 sm:py-8">
+            <div class="text-center">
+                <p class="text-base sm:text-lg">&copy; 2024 PCD Assignment. Built with Python & Flask.</p>
+                <p class="text-gray-400 mt-2 text-sm sm:text-base">Interactive Pushdown Automata Simulator</p>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // Mobile menu toggle
+        const mobileMenuBtn = document.getElementById('mobileMenuBtn');
+        const mobileMenu = document.getElementById('mobileMenu');
+
+        if (mobileMenuBtn && mobileMenu) {
+            mobileMenuBtn.addEventListener('click', () => {
+                mobileMenu.classList.toggle('hidden');
+            });
+            
+            // Close menu when clicking outside
+            document.addEventListener('click', (e) => {
+                if (!mobileMenuBtn.contains(e.target) && !mobileMenu.contains(e.target)) {
+                    mobileMenu.classList.add('hidden');
+                }
+            });
+        }
+
+        let currentPDA = null;
+        let currentSimulation = null;
+        let currentStepIndex = 0;
+        
+        // Cytoscape.js diagram instance
+        let pdaDiagram = null;
+        let diagramTooltip = null;
+        
+        // Simulation state tracking
+        let currentHighlightedElements = [];
+        let simulationActive = false;
+        
+        // Interactive diagram state (legacy)
+        let diagramState = {
+            zoom: 1,
+            panX: 0,
+            panY: 0,
+            isDragging: false,
+            lastMouseX: 0,
+            lastMouseY: 0,
+            statePositions: {},
+            hoveredElement: null
+        };
+
+        // Check URL parameters for pre-loading an example
+        const urlParams = new URLSearchParams(window.location.search);
+        const exampleId = urlParams.get('example');
+        
+        if (exampleId) {
+            loadExampleFromJS(exampleId);
+        }
+
+        // Setup dropdown functionality
+        setupExampleDropdown();
+
+        // ===================================================================
+        // CYTOSCAPE.JS DIAGRAM FUNCTIONS
+        // ===================================================================
+
+        // Initialize the PDA diagram using Cytoscape.js
+        function initializePDADiagram() {
+            try {
+                console.log('Initializing PDA diagram...');
+                
+                // Check if required libraries are loaded
+                if (typeof cytoscape === 'undefined') {
+                    throw new Error('Cytoscape.js library not loaded');
+                }
+                
+                if (typeof dagre === 'undefined') {
+                    throw new Error('Dagre library not loaded');
+                }
+                
+                console.log('Libraries check passed');
+                
+                const container = document.getElementById('pda-diagram');
+                if (!container) {
+                    throw new Error('PDA diagram container not found');
+                }
+                
+                console.log('Container found:', container);
+                
+                diagramTooltip = document.getElementById('diagramTooltip');
+                
+                if (pdaDiagram) {
+                    console.log('Destroying existing diagram...');
+                    pdaDiagram.destroy();
+                }
+                
+                console.log('Creating new Cytoscape instance...');
+                
+                pdaDiagram = cytoscape({
+                    container: container,
+                
+                style: [
+                    // Node styles
+                    {
+                        selector: 'node',
+                        style: {
+                            'background-color': '#ffffff',
+                            'border-color': '#2563eb',
+                            'border-width': 3,
+                            'label': 'data(label)',
+                            'text-valign': 'center',
+                            'text-halign': 'center',
+                            'color': '#1f2937',
+                            'font-size': '16px',
+                            'font-weight': 'bold',
+                            'width': 60,
+                            'height': 60,
+                            'overlay-opacity': 0
+                        }
+                    },
+                    // Start state style
+                    {
+                        selector: 'node[type = "start"]',
+                        style: {
+                            'background-color': '#10b981',
+                            'border-color': '#047857'
+                        }
+                    },
+                    // Accept state style
+                    {
+                        selector: 'node[type = "accept"]',
+                        style: {
+                            'border-width': 6,
+                            'border-color': '#dc2626',
+                            'background-color': '#fef2f2'
+                        }
+                    },
+                    // Start + Accept state style
+                    {
+                        selector: 'node[type = "start-accept"]',
+                        style: {
+                            'background-color': '#10b981',
+                            'border-width': 6,
+                            'border-color': '#dc2626'
+                        }
+                    },
+                    // Edge styles
+                    {
+                        selector: 'edge',
+                        style: {
+                            'curve-style': 'bezier',
+                            'target-arrow-shape': 'triangle',
+                            'target-arrow-color': '#374151',
+                            'line-color': '#374151',
+                            'width': 2,
+                            'label': 'data(label)',
+                            'font-size': '12px',
+                            'color': '#1f2937',
+                            'text-background-color': '#ffffff',
+                            'text-background-opacity': 0.8,
+                            'text-background-padding': '3px',
+                            'text-border-width': 1,
+                            'text-border-color': '#e5e7eb',
+                            'text-border-opacity': 0.8,
+                            'edge-text-rotation': 'autorotate'
+                        }
+                    },
+                    // Highlighted elements
+                    {
+                        selector: '.highlighted',
+                        style: {
+                            'background-color': '#fbbf24',
+                            'border-color': '#f59e0b',
+                            'line-color': '#f59e0b',
+                            'target-arrow-color': '#f59e0b'
+                        }
+                    },
+                    // Active elements (current step)
+                    {
+                        selector: '.active',
+                        style: {
+                            'background-color': '#3b82f6',
+                            'border-color': '#1d4ed8',
+                            'line-color': '#1d4ed8',
+                            'target-arrow-color': '#1d4ed8',
+                            'width': 4,
+                            'border-width': 4
+                        }
+                    },
+                    // Active transition labels (for self-loops disambiguation)
+                    {
+                        selector: '.active-transition',
+                        style: {
+                            'line-color': '#dc2626',
+                            'target-arrow-color': '#dc2626',
+                            'width': 4,
+                            'text-background-color': '#fee2e2',
+                            'text-border-color': '#dc2626',
+                            'text-border-width': 2,
+                            'font-weight': 'bold',
+                            'font-size': '14px'
+                        }
+                    },
+                    // Current state highlighting
+                    {
+                        selector: '.current-state',
+                        style: {
+                            'background-color': '#10b981',
+                            'border-color': '#059669',
+                            'border-width': 5,
+                            'box-shadow': '0 0 20px #10b981'
+                        }
+                    }
+                ],
+                
+                layout: {
+                    name: 'dagre',
+                    directed: true,
+                    padding: 30,
+                    spacingFactor: 1.5,
+                    nodeDimensionsIncludeLabels: true,
+                    rankDir: 'LR'
+                },
+                
+                // Interaction options
+                userZoomingEnabled: true,
+                userPanningEnabled: true,
+                boxSelectionEnabled: false,
+                selectionType: 'single',
+                autoungrabify: false, // Allow dragging of nodes
+                autounselectify: false, // Allow selection
+                
+                // Enhanced edge interaction
+                edgeElasticity: 100,
+                nodeRepulsion: 4000,
+                
+                // Enable edge endpoint manipulation
+                edgeEndpoint: 'outside-to-node',
+                
+                // Better curve handling for self-loops and multiple edges
+                avoidOverlap: true,
+                
+                // Performance
+                textureOnViewport: false,
+                motionBlur: true,
+                
+                // Viewport
+                minZoom: 0.1,
+                maxZoom: 3.0
+            });
+            
+            console.log('Cytoscape instance created successfully');
+            
+            // Setup event handlers
+            setupDiagramEventHandlers();
+            console.log('Event handlers setup complete');
+            
+            // Setup zoom controls
+            setupZoomControls();
+            console.log('Zoom controls setup complete');
+            
+            console.log('PDA diagram initialization complete');
+            
+        } catch (error) {
+            console.error('Failed to initialize PDA diagram:', error);
+            showDiagramError('Failed to initialize diagram: ' + error.message);
+            
+            // Fallback: Show error message in the diagram container
+            const container = document.getElementById('pda-diagram');
+            if (container) {
+                container.innerHTML = `
+                    <div class="flex items-center justify-center h-full bg-red-50 border-2 border-red-200 rounded-lg">
+                        <div class="text-center p-6">
+                            <div class="text-red-600 text-6xl mb-4">⚠️</div>
+                            <h3 class="text-lg font-semibold text-red-800 mb-2">Diagram Loading Error</h3>
+                            <p class="text-sm text-red-600 mb-4">${error.message}</p>
+                            <button onclick="location.reload()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded">
+                                Reload Page
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+        }
+        
+        // Setup event handlers for the diagram
+        function setupDiagramEventHandlers() {
+            if (!pdaDiagram) return;
+            
+            // Hover effects (only when simulation is not active)
+            pdaDiagram.on('mouseover', 'node, edge', function(evt) {
+                if (!simulationActive) {
+                    const element = evt.target;
+                    showDiagramTooltip(evt, element);
+                    element.addClass('highlighted');
+                }
+            });
+            
+            pdaDiagram.on('mouseout', 'node, edge', function(evt) {
+                if (!simulationActive) {
+                    const element = evt.target;
+                    hideDiagramTooltip();
+                    element.removeClass('highlighted');
+                }
+            });
+            
+            // Click effects
+            pdaDiagram.on('tap', 'node', function(evt) {
+                const node = evt.target;
+                const nodeData = node.data();
+                showToast(`State: ${nodeData.label}`, 'info');
+            });
+            
+            pdaDiagram.on('tap', 'edge', function(evt) {
+                const edge = evt.target;
+                const edgeData = edge.data();
+                showToast(`Transition: ${edgeData.label}`, 'info');
+            });
+            
+            // Enhanced drag events for nodes
+            pdaDiagram.on('grab', 'node', function(evt) {
+                const node = evt.target;
+                node.addClass('dragging');
+                
+                // Store original positions of connected edges for smooth updates
+                const connectedEdges = node.connectedEdges();
+                connectedEdges.forEach(edge => {
+                    edge.data('originalControlPoints', edge.style('control-point-distances'));
+                });
+            });
+            
+            pdaDiagram.on('drag', 'node', function(evt) {
+                const node = evt.target;
+                // Force edge updates during drag for smooth movement
+                node.connectedEdges().style('curve-style', 'bezier');
+            });
+            
+            pdaDiagram.on('free', 'node', function(evt) {
+                const node = evt.target;
+                node.removeClass('dragging');
+                
+                // Update edge control points for better aesthetics
+                updateConnectedEdgePositions(node);
+            });
+            
+            // Edge interaction events
+            pdaDiagram.on('mouseover', 'edge', function(evt) {
+                if (!simulationActive) {
+                    const edge = evt.target;
+                    edge.style({
+                        'width': 3,
+                        'line-color': '#1d4ed8',
+                        'target-arrow-color': '#1d4ed8',
+                        'text-background-color': '#dbeafe',
+                        'text-border-color': '#1d4ed8'
+                    });
+                }
+            });
+            
+            pdaDiagram.on('mouseout', 'edge', function(evt) {
+                if (!simulationActive) {
+                    const edge = evt.target;
+                    // Reset to default style if not currently highlighted
+                    if (!edge.hasClass('active-transition')) {
+                        edge.style({
+                            'width': 2,
+                            'line-color': '#374151',
+                            'target-arrow-color': '#374151',
+                            'text-background-color': '#ffffff',
+                            'text-border-color': '#e5e7eb'
+                        });
+                    }
+                }
+            });
+            
+            // Context menu for edge manipulation (right-click)
+            pdaDiagram.on('cxttap', 'edge', function(evt) {
+                const edge = evt.target;
+                adjustEdgeCurvature(edge);
+                evt.stopPropagation();
+            });
+            
+            // Double-click on edges to toggle curve style
+            pdaDiagram.on('dbltap', 'edge', function(evt) {
+                const edge = evt.target;
+                toggleEdgeCurveStyle(edge);
+                evt.stopPropagation();
+            });
+        }
+        
+        // Update connected edge positions after node movement
+        function updateConnectedEdgePositions(node) {
+            try {
+                if (!node || !pdaDiagram) return;
+                
+                const connectedEdges = node.connectedEdges();
+                if (!connectedEdges || connectedEdges.length === 0) return;
+                
+                connectedEdges.forEach(edge => {
+                    try {
+                        const sourceNode = edge.source();
+                        const targetNode = edge.target();
+                        
+                        if (!sourceNode || !targetNode) return;
+                        
+                        // Only update if it's a basic edge without custom styling already applied
+                        const currentCurveStyle = edge.style('curve-style');
+                        
+                        // Check if it's a self-loop
+                        if (sourceNode.id() === targetNode.id()) {
+                            // Only update self-loops if they don't already have loop styling
+                            if (currentCurveStyle !== 'loop') {
+                                edge.style({
+                                    'curve-style': 'loop',
+                                    'loop-direction': '0deg',
+                                    'loop-sweep': '90deg',
+                                    'control-point-distance': 40
+                                });
+                            }
+                        } else {
+                            // For regular edges, only update if they're using the default bezier
+                            if (currentCurveStyle === 'bezier') {
+                                // Check for multiple edges between same nodes
+                                const parallelEdges = sourceNode.edgesWith(targetNode);
+                                if (parallelEdges && parallelEdges.length > 1) {
+                                    // Only redistribute if there are multiple edges and they need repositioning
+                                    parallelEdges.forEach((parallelEdge, index) => {
+                                        const currentDistance = parallelEdge.style('control-point-distance') || 0;
+                                        // Only update if it's at the default position
+                                        if (Math.abs(currentDistance) < 5) {
+                                            const offset = (index - (parallelEdges.length - 1) / 2) * 30;
+                                            parallelEdge.style({
+                                                'curve-style': 'bezier',
+                                                'control-point-distance': offset
+                                            });
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                    } catch (edgeError) {
+                        console.warn('Error updating individual edge:', edgeError);
+                    }
+                });
+            } catch (error) {
+                console.warn('Error updating connected edge positions:', error);
+            }
+        }
+        
+        // Adjust edge curvature (called on right-click)
+        function adjustEdgeCurvature(edge) {
+            const currentDistance = edge.style('control-point-distance') || 0;
+            const newDistance = currentDistance === 0 ? 50 : 
+                               currentDistance === 50 ? -50 : 0;
+            
+            edge.style('control-point-distance', newDistance);
+            showToast(`Edge curvature adjusted: ${newDistance}px`, 'info');
+        }
+        
+        // Toggle edge curve style (called on double-click)
+        function toggleEdgeCurveStyle(edge) {
+            const currentStyle = edge.style('curve-style');
+            const newStyle = currentStyle === 'bezier' ? 'straight' : 'bezier';
+            
+            edge.style('curve-style', newStyle);
+            showToast(`Edge style: ${newStyle}`, 'info');
+        }
+        
+        // Show tooltip for diagram elements
+        function showDiagramTooltip(evt, element) {
+            if (!diagramTooltip) return;
+            
+            const data = element.data();
+            let content = '';
+            
+            if (element.isNode()) {
+                const nodeType = data.isStart && data.isAccept ? 'Start & Accept State' :
+                                data.isStart ? 'Start State' :
+                                data.isAccept ? 'Accept State' : 'State';
+                                
+                content = `<strong>${nodeType}</strong><br>` +
+                         `ID: ${data.label}`;
+            } else if (element.isEdge()) {
+                content = `<strong>Transition</strong><br>` +
+                         `From: ${data.source} → ${data.target}<br>` +
+                         `Read: ${data.read}<br>` +
+                         `Pop: ${data.pop}<br>` +
+                         `Push: ${data.push}`;
+                         
+                if (data.description) {
+                    content += `<br><em>${data.description}</em>`;
+                }
+            }
+            
+            diagramTooltip.innerHTML = content;
+            diagramTooltip.style.left = evt.originalEvent.pageX + 10 + 'px';
+            diagramTooltip.style.top = evt.originalEvent.pageY + 10 + 'px';
+            diagramTooltip.classList.remove('hidden');
+        }
+        
+        // Hide tooltip
+        function hideDiagramTooltip() {
+            if (diagramTooltip) {
+                diagramTooltip.classList.add('hidden');
+            }
+        }
+        
+        // Load PDA data and render diagram
+        async function loadPDADiagram(pdaConfig) {
+            // Check if libraries are available
+            if (typeof cytoscape === 'undefined' || typeof dagre === 'undefined') {
+                console.warn('Diagram libraries not yet loaded, retrying...');
+                setTimeout(() => loadPDADiagram(pdaConfig), 500);
+                return;
+            }
+            
+            // Ensure diagram is initialized
+            if (!pdaDiagram) {
+                try {
+                    initializePDADiagram();
+                } catch (initError) {
+                    console.error('Failed to initialize diagram:', initError);
+                    showDiagramError('Failed to initialize diagram: ' + initError.message);
+                    return;
+                }
+            }
+            
+            try {
+                // Fetch diagram data from backend
+                const response = await fetch('/api/pda-transitions', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ config: pdaConfig })
+                });
+                
+                if (!response.ok) {
+                    throw new Error('Failed to fetch diagram data');
+                }
+                
+                const diagramData = await response.json();
+                
+                // Validate diagram data
+                if (!diagramData || !diagramData.states || !diagramData.transitions) {
+                    throw new Error('Invalid diagram data received from server');
+                }
+                
+                renderPDADiagram(diagramData);
+                
+                // Hide error message
+                const errorDiv = document.getElementById('stateDiagramError');
+                if (errorDiv) {
+                    errorDiv.classList.add('hidden');
+                }
+                
+            } catch (error) {
+                console.error('Error loading diagram:', error);
+                showDiagramError('Failed to load diagram: ' + error.message);
+            }
+        }
+        
+        // Render the PDA diagram with the given data
+        function renderPDADiagram(diagramData) {
+            if (!pdaDiagram) {
+                console.error('pdaDiagram not initialized');
+                return;
+            }
+            
+            try {
+                console.log('Starting diagram render with data:', diagramData);
+                
+                // Clear existing elements safely
+                try {
+                    const existingElements = pdaDiagram.elements();
+                    if (existingElements && existingElements.length > 0) {
+                        existingElements.remove();
+                    }
+                } catch (clearError) {
+                    console.warn('Error clearing existing elements:', clearError);
+                    // Continue anyway
+                }
+                
+                // Validate input data
+                if (!diagramData || !diagramData.states || !diagramData.transitions) {
+                    throw new Error('Invalid diagram data structure');
+                }
+                
+                // Add nodes (minimal approach)
+                const nodes = diagramData.states.map(state => ({
+                    data: {
+                        id: state.id,
+                        label: state.label,
+                        isStart: state.isStart || false,
+                        isAccept: state.isAccept || false,
+                        type: (state.isStart && state.isAccept) ? 'start-accept' :
+                              state.isStart ? 'start' :
+                              state.isAccept ? 'accept' : 'normal'
+                    }
+                }));
+                
+                console.log('Adding nodes:', nodes.length);
+                
+                // Add edges (minimal approach)
+                const edges = diagramData.transitions.map(transition => ({
+                    data: {
+                        id: transition.id || `${transition.source}-${transition.target}-${Math.random()}`,
+                        source: transition.source,
+                        target: transition.target,
+                        label: transition.label || '',
+                        read: transition.read || '',
+                        pop: transition.pop || '',
+                        push: transition.push || '',
+                        description: transition.description || ''
+                    }
+                }));
+                
+                console.log('Adding edges:', edges.length);
+                
+                // Add elements one by one with error handling
+                try {
+                    pdaDiagram.add(nodes);
+                    console.log('Nodes added successfully');
+                } catch (nodeError) {
+                    console.error('Error adding nodes:', nodeError);
+                    throw nodeError;
+                }
+                
+                try {
+                    pdaDiagram.add(edges);
+                    console.log('Edges added successfully');
+                } catch (edgeError) {
+                    console.error('Error adding edges:', edgeError);
+                    throw edgeError;
+                }
+                
+                // Apply layout with minimal configuration
+                const layout = pdaDiagram.layout({
+                    name: 'dagre',
+                    directed: true,
+                    padding: 30,
+                    spacingFactor: 1.5,
+                    nodeDimensionsIncludeLabels: true,
+                    rankDir: 'LR'
+                    // Removed animation to avoid potential issues
+                });
+                
+                console.log('Starting layout...');
+                layout.run();
+                
+                // Minimal layout completion handler
+                layout.on('layoutstop', () => {
+                    console.log('Layout completed');
+                    try {
+                        // Just fit to viewport, no custom styling for now
+                        setTimeout(() => {
+                            if (pdaDiagram) {
+                                pdaDiagram.fit(50);
+                                console.log('Diagram fitted to viewport');
+                            }
+                        }, 200);
+                    } catch (fitError) {
+                        console.warn('Error fitting diagram:', fitError);
+                    }
+                });
+                
+                // Hide error message if diagram loads successfully
+                const errorDiv = document.getElementById('stateDiagramError');
+                if (errorDiv) {
+                    errorDiv.classList.add('hidden');
+                }
+                
+                console.log('Diagram render completed successfully');
+                
+            } catch (error) {
+                console.error('Error in renderPDADiagram:', error);
+                showDiagramError('Failed to render diagram: ' + error.message);
+            }
+        }
+        
+        // Show diagram error
+        function showDiagramError(message) {
+            const errorDiv = document.getElementById('stateDiagramError');
+            errorDiv.querySelector('p').textContent = message;
+            errorDiv.classList.remove('hidden');
+        }
+        
+        // Setup zoom control buttons
+        function setupZoomControls() {
+            document.getElementById('zoomIn').addEventListener('click', () => {
+                if (pdaDiagram) pdaDiagram.zoom(pdaDiagram.zoom() * 1.2);
+            });
+            
+            document.getElementById('zoomOut').addEventListener('click', () => {
+                if (pdaDiagram) pdaDiagram.zoom(pdaDiagram.zoom() * 0.8);
+            });
+            
+            document.getElementById('resetZoom').addEventListener('click', () => {
+                if (pdaDiagram) pdaDiagram.zoom(1).center();
+            });
+            
+            document.getElementById('fitDiagram').addEventListener('click', () => {
+                if (pdaDiagram) pdaDiagram.fit(50);
+            });
+        }
+
+        // ===================================================================
+        // SIMULATION HIGHLIGHTING FUNCTIONS
+        // ===================================================================
+
+        // Clear all simulation highlights
+        function clearSimulationHighlights() {
+            if (!pdaDiagram) return;
+            
+            try {
+                // Remove all simulation-related classes from all elements
+                pdaDiagram.elements().removeClass('current-state active-transition active highlighted');
+                
+                // Clear any inline styles that were applied (especially for self-loops)
+                // Check if elements exist before attempting to remove styles
+                const edges = pdaDiagram.edges();
+                const nodes = pdaDiagram.nodes();
+                
+                if (edges && edges.length > 0) {
+                    edges.removeStyle();
+                    // Reset to default styles by reapplying the stylesheet
+                    edges.style({
+                        'text-background-color': '#ffffff',
+                        'text-border-color': '#e5e7eb', 
+                        'text-border-width': 1,
+                        'font-weight': 'normal',
+                        'font-size': '12px',
+                        'line-color': '#374151',
+                        'target-arrow-color': '#374151',
+                        'width': 2
+                    });
+                }
+                
+                if (nodes && nodes.length > 0) {
+                    nodes.removeStyle();
+                }
+                
+                // Clear the tracking array
+                currentHighlightedElements = [];
+                
+            } catch (error) {
+                console.warn('Error clearing simulation highlights:', error);
+                // Fallback: just clear the tracking array
+                currentHighlightedElements = [];
+            }
+        }
+
+        // Highlight current state and transition for a simulation step
+        function highlightSimulationStep(stepIndex) {
+            if (!pdaDiagram || !currentSimulation || stepIndex >= currentSimulation.trace.length) {
+                return;
+            }
+            
+            try {
+                // Clear previous highlights thoroughly
+                clearSimulationHighlights();
+                
+                const currentStep = currentSimulation.trace[stepIndex];
+                const currentState = currentStep.state;
+                
+                // Highlight current state
+                const stateNode = pdaDiagram.getElementById(currentState);
+                if (stateNode && stateNode.length > 0) {
+                    stateNode.addClass('current-state');
+                    currentHighlightedElements.push(stateNode);
+                }
+                
+                // Highlight the transition that led to this step (if not the initial step)
+                if (stepIndex > 0) {
+                    const prevStep = currentSimulation.trace[stepIndex - 1];
+                    const transition = findTransitionForStep(prevStep, currentStep);
+                    
+                    if (transition) {
+                        // Find the specific edge in the diagram
+                        const edge = findEdgeForTransition(prevStep.state, currentStep.state, transition);
+                        if (edge && edge.length > 0) {
+                            edge.addClass('active-transition');
+                            currentHighlightedElements.push(edge);
+                            
+                            // Apply enhanced styling for self-loops and normal transitions
+                            try {
+                                if (prevStep.state === currentStep.state) {
+                                    // Self-loop - enhance the label specifically
+                                    edge.style({
+                                        'text-background-color': '#fef2f2',
+                                        'text-border-color': '#dc2626',
+                                        'text-border-width': 3,
+                                        'font-weight': 'bold',
+                                        'font-size': '15px',
+                                        'line-color': '#dc2626',
+                                        'target-arrow-color': '#dc2626',
+                                        'width': 4
+                                    });
+                                } else {
+                                    // Regular transition
+                                    edge.style({
+                                        'line-color': '#dc2626',
+                                        'target-arrow-color': '#dc2626',
+                                        'width': 4,
+                                        'text-background-color': '#fee2e2',
+                                        'text-border-color': '#dc2626',
+                                        'text-border-width': 2,
+                                        'font-weight': 'bold',
+                                        'font-size': '14px'
+                                    });
+                                }
+                            } catch (styleError) {
+                                console.warn('Error applying edge styles:', styleError);
+                                // Fallback: just add the class without custom styles
+                            }
+                        }
+                    }
+                }
+                
+                // Center the view on the current state if it's not visible
+                setTimeout(() => {
+                    try {
+                        if (stateNode && stateNode.length > 0) {
+                            const bb = stateNode.boundingBox();
+                            const viewportBb = pdaDiagram.extent();
+                            
+                            // Check if the node is outside the viewport
+                            if (bb.x1 < viewportBb.x1 || bb.x2 > viewportBb.x2 || 
+                                bb.y1 < viewportBb.y1 || bb.y2 > viewportBb.y2) {
+                                pdaDiagram.center(stateNode);
+                            }
+                        }
+                    } catch (centerError) {
+                        console.warn('Error centering view on state:', centerError);
+                    }
+                }, 100);
+                
+            } catch (error) {
+                console.error('Error highlighting simulation step:', error);
+                // Fallback: at least clear previous highlights
+                try {
+                    clearSimulationHighlights();
+                } catch (clearError) {
+                    console.warn('Error in fallback highlight clearing:', clearError);
+                }
+            }
+        }
+
+        // Find the transition rule that matches the simulation step
+        function findTransitionForStep(prevStep, currentStep) {
+            if (!currentStep.transition || currentStep.transition === 'Initial') {
+                return null;
+            }
+            
+            // Parse the transition string to extract the components
+            // Format: "δ(from_state, input, stack_top) → (to_state, stack_push)"
+            const transitionStr = currentStep.transition;
+            
+            try {
+                // Extract components using regex
+                const match = transitionStr.match(/δ\((.+?), (.+?), (.+?)\) → \((.+?), (.+?)\)/);
+                if (!match) return null;
+                
+                const [, fromState, inputSymbol, stackTop, toState, stackPush] = match;
+                
+                return {
+                    from: fromState,
+                    to: toState,
+                    read: inputSymbol === 'ε' ? '' : inputSymbol,
+                    pop: stackTop,
+                    push: stackPush === 'ε' ? '' : stackPush
+                };
+            } catch (e) {
+                console.warn('Could not parse transition:', transitionStr);
+                return null;
+            }
+        }
+
+        // Find the specific edge in the diagram that matches the transition
+        function findEdgeForTransition(fromState, toState, transition) {
+            if (!pdaDiagram || !transition) return null;
+            
+            // Get all edges between the source and target states
+            const edges = pdaDiagram.edges().filter(edge => {
+                const edgeData = edge.data();
+                return edgeData.source === fromState && edgeData.target === toState;
+            });
+            
+            // Find the edge that matches the transition details
+            for (let i = 0; i < edges.length; i++) {
+                const edge = edges[i];
+                const edgeData = edge.data();
+                
+                // Match the transition components
+                const readMatch = (edgeData.read === transition.read) || 
+                                 (edgeData.read === 'ε' && transition.read === '') ||
+                                 (edgeData.read === '' && transition.read === 'ε');
+                                 
+                const popMatch = edgeData.pop === transition.pop;
+                
+                const pushMatch = (edgeData.push === transition.push) ||
+                                 (edgeData.push === 'ε' && transition.push === '') ||
+                                 (edgeData.push === '' && transition.push === 'ε');
+                
+                if (readMatch && popMatch && pushMatch) {
+                    return edge;
+                }
+            }
+            
+            // If no exact match, return the first edge (fallback)
+            return edges.length > 0 ? edges[0] : null;
+        }
+
+        // Enable simulation mode
+        function enableSimulationMode() {
+            simulationActive = true;
+            clearSimulationHighlights();
+            
+            // Hide tooltip during simulation
+            hideDiagramTooltip();
+            
+            // Add visual indicator to the diagram container
+            const diagramContainer = document.getElementById('pda-diagram');
+            if (diagramContainer) {
+                diagramContainer.classList.add('simulation-active');
+            }
+            
+            // Show simulation mode message
+            showToast('🎯 Simulation mode active - Click Next/Prev Step to navigate', 'info');
+        }
+
+        // Disable simulation mode
+        function disableSimulationMode() {
+            simulationActive = false;
+            clearSimulationHighlights();
+            
+            // Remove visual indicator from the diagram container
+            const diagramContainer = document.getElementById('pda-diagram');
+            if (diagramContainer) {
+                diagramContainer.classList.remove('simulation-active');
+            }
+        }
+
+        // ===================================================================
+        // LEGACY DIAGRAM FUNCTIONS (kept for compatibility)
+        // ===================================================================
+
+        // Initialize interactive diagram (legacy - now calls new function)
+        function initializeInteractiveDiagram() {
+            if (!pdaDiagram) {
+                initializePDADiagram();
+            }
+        }
+        
+        // Draw state diagram (legacy - now calls new function)  
+        function drawStateDiagram(trace) {
+            // This is now handled by the simulation display
+            // The diagram is loaded when PDA config is set
+        }
+
+        // Load example from JavaScript file
+        function loadExampleFromJS(exampleId) {
+            try {
+                const example = getExample(exampleId);
+                if (!example) {
+                    throw new Error('Example not found: ' + exampleId);
+                }
+                
+                document.getElementById('pdaConfig').value = JSON.stringify(example, null, 2);
+                
+                // Store and display PDA configuration
+                currentPDA = example;
+                
+                // Load the PDA diagram
+                loadPDADiagram(example);
+                
+                // Close dropdown
+                document.getElementById('exampleDropdown').classList.add('hidden');
+                
+                showToast(`${example.name} loaded successfully!`, 'success');
+            } catch (error) {
+                showToast('Failed to load example: ' + error.message, 'error');
+            }
+        }
+
+        // Setup example dropdown functionality
+        function setupExampleDropdown() {
+            const dropdownBtn = document.getElementById('loadExampleDropdown');
+            const dropdown = document.getElementById('exampleDropdown');
+            
+            if (dropdownBtn && dropdown) {
+                dropdownBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    dropdown.classList.toggle('hidden');
+                });
+                
+                // Close dropdown when clicking outside
+                document.addEventListener('click', (e) => {
+                    if (!dropdownBtn.contains(e.target) && !dropdown.contains(e.target)) {
+                        dropdown.classList.add('hidden');
+                    }
+                });
+            }
+        }
+
+
+        // Validate PDA configuration
+        document.getElementById('validatePDA').addEventListener('click', async () => {
+            try {
+                const config = JSON.parse(document.getElementById('pdaConfig').value);
+                
+                // Store and display PDA configuration
+                currentPDA = config;
+                
+                // Load the PDA diagram
+                await loadPDADiagram(config);
+                
+                const response = await fetch('/api/validate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(config)
+                });
+                
+                const result = await response.json();
+                if (result.valid) {
+                    showToast('✓ PDA configuration is valid!', 'success');
+                } else {
+                    showToast('✗ Invalid configuration: ' + result.error, 'error');
+                }
+            } catch (error) {
+                showToast('✗ Invalid JSON: ' + error.message, 'error');
+            }
+        });
+
+        // Clear configuration
+        document.getElementById('clearConfig').addEventListener('click', () => {
+            document.getElementById('pdaConfig').value = '';
+            document.getElementById('inputString').value = '';
+            document.getElementById('resultsSection').classList.add('hidden');
+            
+            // Clear stored PDA and redraw empty diagram
+            currentPDA = null;
+            currentSimulation = null;
+            currentStepIndex = 0;
+            
+            // Reset diagram state
+            diagramState = {
+                zoom: 1,
+                panX: 0,
+                panY: 0,
+                isDragging: false,
+                lastMouseX: 0,
+                lastMouseY: 0,
+                statePositions: {},
+                hoveredElement: null
+            };
+            
+            drawInteractiveStateDiagram();
+            showToast('Configuration cleared', 'info');
+        });
+
+        // Run simulation
+        document.getElementById('runSimulation').addEventListener('click', async () => {
+            try {
+                const config = JSON.parse(document.getElementById('pdaConfig').value);
+                const inputString = document.getElementById('inputString').value;
+                const stepByStep = document.getElementById('stepByStep').checked;
+
+                // Store current PDA configuration
+                currentPDA = config;
+                
+                // Load the PDA diagram if not already loaded
+                if (!pdaDiagram || pdaDiagram.elements().length === 0) {
+                    await loadPDADiagram(config);
+                }
+
+                const response = await fetch('/api/simulate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ config, input_string: inputString })
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.error || 'Simulation failed');
+                }
+
+                const result = await response.json();
+                currentSimulation = result;
+                currentStepIndex = 0;
+                
+                displayResults(result);
+                
+                if (stepByStep && result.trace.length > 0) {
+                    enableSimulationMode();
+                    document.getElementById('stepForward').disabled = false;
+                    document.getElementById('stepBackward').disabled = false;
+                    showStep(0);
+                    updateStepButtons();
+                } else {
+                    disableSimulationMode();
+                }
+                
+            } catch (error) {
+                showToast('Simulation error: ' + error.message, 'error');
+            }
+        });
+
+        // Step forward
+        document.getElementById('stepForward').addEventListener('click', () => {
+            if (currentSimulation && currentStepIndex < currentSimulation.trace.length - 1) {
+                currentStepIndex++;
+                showStep(currentStepIndex);
+                updateStepButtons();
+            }
+        });
+
+        // Step backward
+        document.getElementById('stepBackward').addEventListener('click', () => {
+            if (currentSimulation && currentStepIndex > 0) {
+                currentStepIndex--;
+                showStep(currentStepIndex);
+                updateStepButtons();
+            }
+        });
+
+        // Update step button states
+        function updateStepButtons() {
+            if (!currentSimulation) return;
+            
+            const stepForwardBtn = document.getElementById('stepForward');
+            const stepBackwardBtn = document.getElementById('stepBackward');
+            const stepCounter = document.getElementById('stepCounter');
+            
+            // Enable/disable buttons based on current position
+            stepBackwardBtn.disabled = currentStepIndex <= 0;
+            stepForwardBtn.disabled = currentStepIndex >= currentSimulation.trace.length - 1;
+            
+            // Update step counter
+            stepCounter.textContent = `${currentStepIndex + 1} / ${currentSimulation.trace.length}`;
+        }
+
+        // Reset simulation
+        document.getElementById('resetSim').addEventListener('click', () => {
+            currentSimulation = null;
+            currentStepIndex = 0;
+            disableSimulationMode();
+            document.getElementById('resultsSection').classList.add('hidden');
+            document.getElementById('stepForward').disabled = true;
+            document.getElementById('stepBackward').disabled = true;
+            showToast('Simulation reset', 'info');
+        });
+
+        // Display results
+        function displayResults(result) {
+            document.getElementById('resultsSection').classList.remove('hidden');
+            
+            // Status banner
+            const statusIcon = document.getElementById('statusIcon');
+            const statusMessage = document.getElementById('statusMessage');
+            const statusBanner = document.getElementById('statusBanner');
+            
+            if (result.accepted) {
+                statusIcon.textContent = '✅';
+                statusMessage.textContent = 'String ACCEPTED';
+                statusMessage.className = 'text-xl text-green-600 font-bold';
+                statusBanner.className = 'bg-gradient-to-r from-green-50 to-green-100 border-2 border-green-300 rounded-xl shadow-lg p-6 mb-8';
+            } else {
+                statusIcon.textContent = '❌';
+                statusMessage.textContent = 'String REJECTED';
+                statusMessage.className = 'text-xl text-red-600 font-bold';
+                statusBanner.className = 'bg-gradient-to-r from-red-50 to-red-100 border-2 border-red-300 rounded-xl shadow-lg p-6 mb-8';
+            }
+
+            // Draw state diagram
+            drawStateDiagram(result.trace);
+            
+            // Initialize input canvas
+            initializeInputCanvas(result.trace);
+            
+            // Display trace table
+            displayTrace(result.trace);
+            
+            // Show final stack
+            if (result.trace.length > 0) {
+                const lastStep = result.trace[result.trace.length - 1];
+                displayStack(lastStep.stack_after);
+            }
+
+            // Scroll to results
+            document.getElementById('resultsSection').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        // Show specific step
+        function showStep(index) {
+            if (!currentSimulation || index >= currentSimulation.trace.length) return;
+            
+            const step = currentSimulation.trace[index];
+            
+            // Update UI components
+            displayStack(step.stack_after);
+            highlightTraceRow(index);
+            updateInputCanvas(index);
+            
+            // Highlight the current step in the diagram
+            highlightSimulationStep(index);
+        }
+
+        // Initialize input canvas
+        function initializeInputCanvas(trace) {
+            if (trace.length === 0) return;
+            
+            const canvas = document.getElementById('inputCanvas');
+            const ctx = canvas.getContext('2d');
+            const inputString = document.getElementById('inputString').value;
+            
+            // Set canvas size
+            canvas.width = canvas.offsetWidth;
+            canvas.height = 80;
+            
+            // Update input info
+            document.querySelector('#inputInfo span').textContent = inputString || 'ε';
+            document.querySelector('#positionInfo span').textContent = `0 / ${inputString.length}`;
+            
+            // Draw initial input visualization
+            drawInputString(ctx, inputString, 0, canvas.width, canvas.height);
+        }
+
+        // Update input canvas for current step
+        function updateInputCanvas(stepIndex) {
+            if (!currentSimulation || stepIndex >= currentSimulation.trace.length) return;
+            
+            const canvas = document.getElementById('inputCanvas');
+            const ctx = canvas.getContext('2d');
+            const step = currentSimulation.trace[stepIndex];
+            const inputString = document.getElementById('inputString').value;
+            const consumed = inputString.length - step.remaining_input.length;
+            
+            // Update position info
+            document.querySelector('#positionInfo span').textContent = `${consumed} / ${inputString.length}`;
+            
+            // Redraw canvas
+            drawInputString(ctx, inputString, consumed, canvas.width, canvas.height);
+        }
+
+        // Draw input string on canvas
+        function drawInputString(ctx, inputString, consumed, width, height) {
+            // Clear canvas
+            ctx.clearRect(0, 0, width, height);
+            
+            if (!inputString || inputString.length === 0) {
+                // Draw epsilon symbol
+                ctx.font = 'bold 24px Arial';
+                ctx.fillStyle = '#6b7280';
+                ctx.textAlign = 'center';
+                ctx.fillText('ε (empty string)', width / 2, height / 2 + 8);
+                return;
+            }
+            
+            // Calculate character spacing
+            const padding = 20;
+            const maxCharWidth = (width - 2 * padding) / inputString.length;
+            const charWidth = Math.min(maxCharWidth, 40);
+            const totalWidth = charWidth * inputString.length;
+            const startX = (width - totalWidth) / 2;
+            
+            // Draw characters
+            ctx.font = 'bold 18px monospace';
+            ctx.textAlign = 'center';
+            
+            for (let i = 0; i < inputString.length; i++) {
+                const x = startX + i * charWidth + charWidth / 2;
+                const y = height / 2;
+                
+                // Draw character background
+                if (i < consumed) {
+                    // Consumed characters - green background
+                    ctx.fillStyle = '#10b981';
+                    ctx.fillRect(startX + i * charWidth + 2, y - 18, charWidth - 4, 36);
+                    ctx.fillStyle = 'white';
+                } else if (i === consumed) {
+                    // Current character - yellow background
+                    ctx.fillStyle = '#f59e0b';
+                    ctx.fillRect(startX + i * charWidth + 2, y - 18, charWidth - 4, 36);
+                    ctx.fillStyle = 'white';
+                } else {
+                    // Remaining characters - light gray background
+                    ctx.fillStyle = '#f3f4f6';
+                    ctx.fillRect(startX + i * charWidth + 2, y - 18, charWidth - 4, 36);
+                    ctx.fillStyle = '#374151';
+                }
+                
+                // Draw character
+                ctx.fillText(inputString[i], x, y + 6);
+                
+                // Draw border
+                ctx.strokeStyle = '#d1d5db';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(startX + i * charWidth + 2, y - 18, charWidth - 4, 36);
+            }
+            
+            // Draw legend
+            ctx.font = '12px Arial';
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#6b7280';
+            ctx.fillText('🟢 Consumed', 10, height - 10);
+            ctx.fillText('🟡 Current', 100, height - 10);
+            ctx.fillText('⚪ Remaining', 180, height - 10);
+        }
+
+        // Initialize interactive state diagram
+        function initializeInteractiveDiagram() {
+            const canvas = document.getElementById('stateDiagramCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            // Set up event listeners for interaction
+            setupCanvasEventListeners(canvas);
+            setupZoomControls();
+            
+            // Initial draw
+            drawInteractiveStateDiagram();
+        }
+        
+        // Set up canvas event listeners for pan and zoom
+        function setupCanvasEventListeners(canvas) {
+            // Mouse wheel for zoom
+            canvas.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+                
+                const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
+                const newZoom = Math.max(0.1, Math.min(5, diagramState.zoom * zoomFactor));
+                
+                // Zoom towards mouse position
+                const worldX = (mouseX - diagramState.panX) / diagramState.zoom;
+                const worldY = (mouseY - diagramState.panY) / diagramState.zoom;
+                
+                diagramState.panX = mouseX - worldX * newZoom;
+                diagramState.panY = mouseY - worldY * newZoom;
+                diagramState.zoom = newZoom;
+                
+                drawInteractiveStateDiagram();
+            });
+            
+            // Mouse down - start dragging
+            canvas.addEventListener('mousedown', (e) => {
+                const rect = canvas.getBoundingClientRect();
+                diagramState.isDragging = true;
+                diagramState.lastMouseX = e.clientX - rect.left;
+                diagramState.lastMouseY = e.clientY - rect.top;
+                canvas.style.cursor = 'grabbing';
+            });
+            
+            // Mouse move - pan or hover
+            canvas.addEventListener('mousemove', (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+                
+                if (diagramState.isDragging) {
+                    const deltaX = mouseX - diagramState.lastMouseX;
+                    const deltaY = mouseY - diagramState.lastMouseY;
+                    
+                    diagramState.panX += deltaX;
+                    diagramState.panY += deltaY;
+                    diagramState.lastMouseX = mouseX;
+                    diagramState.lastMouseY = mouseY;
+                    
+                    drawInteractiveStateDiagram();
+                } else {
+                    // Check for hover
+                    const hoveredElement = getElementAtPosition(mouseX, mouseY);
+                    if (hoveredElement !== diagramState.hoveredElement) {
+                        diagramState.hoveredElement = hoveredElement;
+                        drawInteractiveStateDiagram();
+                    }
+                }
+            });
+            
+            // Mouse up - stop dragging
+            canvas.addEventListener('mouseup', () => {
+                diagramState.isDragging = false;
+                canvas.style.cursor = 'grab';
+            });
+            
+            // Mouse leave - stop dragging
+            canvas.addEventListener('mouseleave', () => {
+                diagramState.isDragging = false;
+                canvas.style.cursor = 'grab';
+                diagramState.hoveredElement = null;
+                drawInteractiveStateDiagram();
+            });
+            
+            // Double click to fit diagram
+            canvas.addEventListener('dblclick', () => {
+                fitDiagramToCanvas();
+            });
+        }
+        
+        // Set up zoom control buttons
+        function setupZoomControls() {
+            document.getElementById('zoomIn').addEventListener('click', () => {
+                diagramState.zoom = Math.min(5, diagramState.zoom * 1.2);
+                drawInteractiveStateDiagram();
+            });
+            
+            document.getElementById('zoomOut').addEventListener('click', () => {
+                diagramState.zoom = Math.max(0.1, diagramState.zoom * 0.8);
+                drawInteractiveStateDiagram();
+            });
+            
+            document.getElementById('resetZoom').addEventListener('click', () => {
+                fitDiagramToCanvas();
+            });
+        }
+        
+        // Fit diagram to canvas (legacy - redirects to new function)
+        function fitDiagramToCanvas() {
+            if (pdaDiagram) {
+                pdaDiagram.fit(50);
+            }
+        }
+        
+        // Draw interactive state diagram (legacy - redirects to new function)
+        function drawInteractiveStateDiagram() {
+            // This functionality is now handled by the Cytoscape.js diagram
+            // The diagram is loaded when PDA configuration is set
+            if (currentPDA && (!pdaDiagram || pdaDiagram.elements().length === 0)) {
+                loadPDADiagram(currentPDA);
+            }
+        }
+
+        // Display execution trace table
+        function displayTrace(trace) {
+            const tbody = document.getElementById('traceTable');
+            tbody.innerHTML = '';
+
+            // Check if mobile
+            const isMobile = window.innerWidth < 640;
+
+            trace.forEach((step, index) => {
+                const row = tbody.insertRow();
+                row.id = `trace-row-${index}`;
+                row.className = 'border-b border-gray-200 hover:bg-gray-50 transition';
+                
+                // Truncate long transitions for better display
+                const transition = step.transition || 'Initial';
+                const maxTransitionLength = isMobile ? 20 : 30;
+                const displayTransition = transition.length > maxTransitionLength ? 
+                    transition.substring(0, maxTransitionLength - 3) + '...' : transition;
+                
+                // Format stack display
+                const stackDisplay = step.stack_after && step.stack_after.length > 0 ? 
+                    `[${step.stack_after.join(', ')}]` : '[ε]';
+                
+                // Truncate long stacks
+                const maxStackLength = isMobile ? 15 : 20;
+                const displayStack = stackDisplay.length > maxStackLength ? 
+                    stackDisplay.substring(0, maxStackLength - 4) + '...]' : stackDisplay;
+
+                // Adjust text class based on screen size
+                const textClass = isMobile ? 'trace-text-mobile' : 'trace-text';
+
+                row.innerHTML = `
+                    <td class="p-2 ${textClass} font-semibold text-gray-700">${index}</td>
+                    <td class="p-2 ${textClass}">
+                        <span class="bg-blue-100 text-blue-800 px-2 py-1 rounded-full font-semibold text-xs">${step.state}</span>
+                    </td>
+                    <td class="p-2 ${textClass} font-mono">${step.remaining_input || 'ε'}</td>
+                    <td class="p-2 ${textClass} font-mono" title="${stackDisplay}">${displayStack}</td>
+                    <td class="p-2 ${textClass} text-gray-600" title="${transition}">${displayTransition}</td>
+                `;
+            });
+        }
+
+        // Highlight specific trace row
+        function highlightTraceRow(index) {
+            document.querySelectorAll('#traceTable tr').forEach(row => {
+                row.classList.remove('current-step');
+            });
+            const row = document.getElementById(`trace-row-${index}`);
+            if (row) {
+                row.classList.add('current-step');
+                row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        }
+
+        // Display stack visualization
+        function displayStack(stack) {
+            const container = document.getElementById('stackViz');
+            container.innerHTML = '';
+
+            if (stack.length === 0) {
+                container.innerHTML = '<div class="text-center text-lg sm:text-xl text-gray-400 py-6 sm:py-8">Empty Stack</div>';
+                return;
+            }
+
+            stack.forEach((symbol, index) => {
+                const div = document.createElement('div');
+                div.className = 'stack-item bg-gradient-to-r from-indigo-500 to-purple-600 text-white p-3 sm:p-4 rounded-lg text-center text-lg sm:text-xl font-bold shadow-md';
+                div.textContent = symbol;
+                container.appendChild(div);
+            });
+        }
+
+        // Toast notification
+        function showToast(message, type = 'info') {
+            const colors = {
+                success: 'bg-green-500',
+                error: 'bg-red-500',
+                info: 'bg-blue-500'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `fixed top-4 right-4 left-4 sm:left-auto sm:right-4 ${colors[type]} text-white px-4 sm:px-6 py-3 sm:py-4 rounded-lg shadow-lg text-base sm:text-lg font-semibold z-50 animate-fade-in`;
+            toast.textContent = message;
+            document.body.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transition = 'opacity 0.5s';
+                setTimeout(() => toast.remove(), 500);
+            }, 3000);
+        }
+
+        // Handle window resize for canvas
+        window.addEventListener('resize', () => {
+            if (currentSimulation && currentSimulation.trace.length > 0) {
+                setTimeout(() => {
+                    // Redraw input canvas
+                    initializeInputCanvas(currentSimulation.trace);
+                    if (currentStepIndex > 0) {
+                        updateInputCanvas(currentStepIndex);
+                    }
+                    
+                    // Redraw interactive state diagram
+                    drawInteractiveStateDiagram();
+                }, 100);
+            } else if (currentPDA) {
+                // Just redraw the interactive state diagram with current PDA
+                setTimeout(() => {
+                    drawInteractiveStateDiagram();
+                }, 100);
+            }
+        });
+        
+        // Handle table responsiveness on resize
+        window.addEventListener('resize', () => {
+            if (currentSimulation && currentSimulation.trace.length > 0) {
+                setTimeout(() => {
+                    displayTrace(currentSimulation.trace);
+                    if (currentStepIndex > 0) {
+                        highlightTraceRow(currentStepIndex);
+                    }
+                }, 100);
+            }
+        });
+        
+        // Enhanced library checking and initialization
+        function checkLibrariesAndInitialize() {
+            const maxAttempts = 50; // Try for 5 seconds (50 * 100ms)
+            let attempts = 0;
+            
+            function tryInitialize() {
+                attempts++;
+                
+                // Check if all required libraries are loaded
+                if (typeof cytoscape !== 'undefined' && 
+                    typeof dagre !== 'undefined' && 
+                    cytoscape.use && 
+                    typeof cytoscape.use === 'function') {
+                    
+                    console.log('All libraries loaded successfully');
+                    
+                    // Register the dagre extension
+                    try {
+                        if (typeof cytoscapeDagre !== 'undefined') {
+                            cytoscape.use(cytoscapeDagre);
+                        }
+                    } catch (e) {
+                        console.warn('Could not register dagre extension:', e);
+                    }
+                    
+                    // Now it's safe to initialize diagrams
+                    return true;
+                } else {
+                    if (attempts < maxAttempts) {
+                        setTimeout(tryInitialize, 100);
+                    } else {
+                        console.error('Failed to load required libraries after', maxAttempts * 100, 'ms');
+                        showToast('Failed to load diagram libraries. Please refresh the page.', 'error');
+                        
+                        // Show fallback message
+                        const container = document.getElementById('pda-diagram');
+                        if (container) {
+                            container.innerHTML = `
+                                <div class="flex items-center justify-center h-full bg-yellow-50 border-2 border-yellow-200 rounded-lg">
+                                    <div class="text-center p-6">
+                                        <div class="text-yellow-600 text-6xl mb-4">⏳</div>
+                                        <h3 class="text-lg font-semibold text-yellow-800 mb-2">Loading Libraries...</h3>
+                                        <p class="text-sm text-yellow-600 mb-4">Please wait while diagram libraries load</p>
+                                        <button onclick="location.reload()" class="bg-yellow-600 hover:bg-yellow-700 text-white px-4 py-2 rounded">
+                                            Refresh Page
+                                        </button>
+                                    </div>
+                                </div>
+                            `;
+                        }
+                    }
+                    return false;
+                }
+            }
+            
+            return tryInitialize();
+        }
+        
+        // Start checking libraries when DOM is ready
+        document.addEventListener('DOMContentLoaded', function() {
+            checkLibrariesAndInitialize();
+            
+            // Add keyboard shortcuts for simulation navigation
+            document.addEventListener('keydown', function(e) {
+                if (!simulationActive || !currentSimulation) return;
+                
+                // Prevent default behavior for arrow keys
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    e.preventDefault();
+                }
+                
+                // Left arrow or 'A' key for previous step
+                if ((e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') && currentStepIndex > 0) {
+                    currentStepIndex--;
+                    showStep(currentStepIndex);
+                    updateStepButtons();
+                }
+                
+                // Right arrow or 'D' key for next step
+                if ((e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') && 
+                    currentStepIndex < currentSimulation.trace.length - 1) {
+                    currentStepIndex++;
+                    showStep(currentStepIndex);
+                    updateStepButtons();
+                }
+                
+                // 'R' key to reset simulation
+                if (e.key.toLowerCase() === 'r') {
+                    document.getElementById('resetSim').click();
+                }
+                
+                // 'Escape' key to exit simulation mode
+                if (e.key === 'Escape') {
+                    disableSimulationMode();
+                    showToast('Simulation mode disabled', 'info');
+                }
+            });
+        });
+    </script>
+</body>
+</html>
